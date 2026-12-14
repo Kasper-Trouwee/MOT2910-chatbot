@@ -177,31 +177,46 @@ class Etherpad:
             logger.info(f"Appended new content to Etherpad: '{new_content}'")
         except Exception as e:
             logger.error(f"Error appending to Etherpad: {e}")
-    
-    async def create_pad_if_missing(self):
-        """Create the configured pad and open it in a browser.
+            
+    async def get_revisions_count(self) -> int:
+        """Return the current revision number of the pad (increments on every keystroke/edit)."""
+        try:
+            result = await asyncio.to_thread(self.client.getRevisionsCount, self.pad_id)
+            return int(result.get("revisions", 0))
+        except Exception as e:
+            logger.error(f"Error fetching revision count for Etherpad: {e}")
+            return -1
 
-        Etherpad errors, including the response for an already-existing pad,
-        are logged rather than propagated.
-        """
+    async def create_pad_if_missing(self):
+        """Create the configured pad only if it doesn't already exist, then open it in a browser."""
         try:
             await asyncio.to_thread(self.client.createPad, self.pad_id)
-            logger.info(f"Etherpad '{self.pad_id}' is ready.")
+            logger.info(f"Created new Etherpad '{self.pad_id}'.")
             await asyncio.to_thread(self.client.setText, self.pad_id, self.prompt)
-
-            webbrowser.open(f"{self.url}/p/{self.pad_id}")
         except Exception as e:
-            logger.error(f"Error creating Etherpad: {e}")
+            # Etherpad raises an API exception if padID already exists—do NOT overwrite existing work
+            logger.info(f"Etherpad '{self.pad_id}' already exists ({e}); preserving existing content.")
 
-    async def save_pad_to_file(self, filename: str, type: str = "txt"):
-        """Save the current pad text to a local file.
+        webbrowser.open(f"{self.url}/p/{self.pad_id}")
+
+    async def save_pad_to_file(self, filename: str, export_type: str = "txt"):
+        """Fetch the pad content via the Etherpad API and save it directly to disk.
 
         Args:
-            filename: Path to the file where the pad text will be saved.
+            filename: Local file path where the pad content should be written.
+            export_type: Format to export ('txt' or 'html'). Defaults to 'txt'.
         """
         try:
-            await asyncio.to_thread(self.client.createPad, self.pad_id)
-            logger.info(f"Etherpad '{self.pad_id}' is ready.")
-            webbrowser.open(f"{self.url}/p/{self.pad_id}/export/{type}")
+            if export_type == "html":
+                result = await asyncio.to_thread(self.client.getHTML, self.pad_id)
+                content = result.get("html", "")
+            else:
+                result = await asyncio.to_thread(self.client.getText, self.pad_id)
+                content = result.get("text", "")
+
+            out_path = Path(filename)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(content, encoding="utf-8")
+            logger.info(f"Saved Etherpad '{self.pad_id}' to '{out_path}'")
         except Exception as e:
-            logger.error(f"Error creating Etherpad: {e}")
+            logger.error(f"Error saving Etherpad '{self.pad_id}' to '{filename}': {e}")
